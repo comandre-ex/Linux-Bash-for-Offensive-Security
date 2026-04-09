@@ -1,90 +1,87 @@
-# Bash for Hackers — En desarrollo
+# Bash for Hackers
 
-Repositorio enfocado en el aprendizaje de Bash aplicado a pentesting, desde fundamentos hasta automatización.
-
-Este proyecto se encuentra actualmente en desarrollo.
-El contenido se irá construyendo de forma progresiva conforme avance el roadmap.
+Repositorio de aprendizaje de Bash orientado a pentesting y automatización ofensiva.
+Cada ejercicio está diseñado para enseñar cómo funciona Linux por dentro, no solo cómo se usan los comandos.
 
 ---
 
-## Enfoque
+## ¿Por qué Bash para pentesting?
 
-No es un curso teórico tradicional.
+Bash no es solo un shell. Es la interfaz directa con el kernel de Linux.
+Cuando ejecutas un comando en Bash, no estás usando una abstracción —estás orquestando llamadas al sistema, procesos, file descriptors y señales UNIX en tiempo real.
 
-Se trabaja con:
-
-* Scripts reales
-* Casos prácticos
-* Parsing de información del sistema
-* Automatización de tareas utilizadas en pentesting
+En un engagement real, muchas veces no tienes Python, no tienes herramientas compiladas. Tienes `/bin/bash` y lo que el sistema tiene instalado.
+Eso es suficiente para enumerar, moverse y automatizar si entiendes cómo funciona cada pieza.
 
 ---
 
-## Estructura
+## Estructura del proyecto
 
-```bash id="a8v1k2"
-M01/
- ├── D01/
- ├── D02/
- ├── D03/
- ...
+```
+M01/          ← Módulo 01: Fundamentos y parsing
+  D01/        ← Ejercicio por día
+    README.md ← Teoría + concepto + solución explicada
+    script.sh ← Implementación real
+  D02/
+  ...
+M02/          ← Módulo 02: Networking (próximamente)
+M03/          ← Módulo 03: Automatización (próximamente)
 ```
 
-* `MXX` → módulos
-* `DXX` → ejercicios por día
-* Cada día contiene:
+---
 
-  * `README.md` → concepto + ejercicio
-  * `.sh` → implementación
+## Módulo 01 — Fundamentos y Parsing
+
+| Día  | Script              | Tema principal                          |
+|------|---------------------|-----------------------------------------|
+| D01  | `hola_hacker.sh`    | Bash internals, variables, subshells    |
+| D02  | `target.sh`         | Argumentos, validación, regex           |
+| D03  | `enum_sys.sh`       | Enumeración de sistema, getopts         |
+| D04  | `scope.sh`          | Arrays, persistencia, búsqueda          |
+| D05  | `str_ops.sh`        | Expansión de parámetros, parsing        |
+| D06  | `passwd_parser.sh`  | IFS, read, parsing de archivos          |
+| D07  | `recon_log.sh`      | File descriptors, redirecciones, logs   |
+| D08  | `grep_recon.sh`     | grep avanzado, ERE, patrones            |
+| D09  | `awk_recon.sh`      | awk como motor de procesamiento         |
+| D10  | `safe_recon.sh`     | Manejo de errores, exit codes, set -u   |
+| D11  | `pipe_scanner.sh`   | Pipes, paralelismo, xargs, FIFOs        |
 
 ---
 
-## Objetivo
+## Cómo usar este repositorio
 
-Desarrollar habilidades prácticas en Bash para:
+Cada ejercicio tiene un `README.md` con:
 
-* Enumeración de sistemas
-* Procesamiento de datos
-* Automatización
-* Desarrollo de herramientas propias
+1. **Nivel de dificultad** — para saber qué esperar
+2. **Enunciado** — qué construir
+3. **Teoría profunda** — cómo funciona internamente cada concepto
+4. **Solución comentada** — el script explicado línea por línea
+5. **Notas técnicas** — detalles de bajo nivel que normalmente no se enseñan
 
----
-
-## Estado actual
-
-* Módulo 01 en progreso
-* Scripts funcionales en desarrollo
-* Estructura sujeta a cambios
+No copies el script. Léelo, entiéndelo, y escríbelo tú.
+La comprensión viene de reconstruir, no de copiar.
 
 ---
 
 ## Requisitos
 
-* Linux (Arch, Kali o similar)
-* Bash
-* Conocimientos básicos de terminal
+- Linux (Kali, Arch, Debian o similar)
+- Bash 5.x
+- Permisos para leer `/etc/passwd`, `/etc/os-release`
+- Herramientas: `ss`, `ping`, `nc`, `grep`, `awk`, `ps`, `uname`
 
 ---
 
 ## Roadmap
 
-* M01 → Fundamentos y parsing
-* M02 → Networking
-* M03 → Automatización
-* M04+ → herramientas ofensivas
+- [x] M01 — Fundamentos y Parsing
+- [ ] M02 — Networking y Escaneo
+- [ ] M03 — Automatización y Recon
+- [ ] M04 — Herramientas ofensivas completas
 
 ---
 
-## Notas
+## Nota
 
-El objetivo es priorizar utilidad práctica sobre presentación.
-
-El contenido refleja flujos de trabajo comunes en:
-
-* CTF
-* Laboratorios
-* Entornos de práctica
-
----
-
-
+Todo el contenido está orientado a entornos de práctica, CTFs y laboratorios controlados.
+El objetivo es aprender cómo funciona Linux por dentro mientras construyes herramientas reales.

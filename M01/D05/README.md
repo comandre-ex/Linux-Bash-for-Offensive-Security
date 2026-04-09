@@ -1,249 +1,328 @@
-# Ejercicio 005 - Manipulación de Strings en Bash
+# Ejercicio 005 — Manipulación de Strings: Expansión de Parámetros
 
-## Nivel
-
-Intermedio
+**Nivel:** Intermedio  
+**Script:** `str_ops.sh`
 
 ---
 
 ## Enunciado
 
-Crear un script `str_ops.sh` que reciba un string como input y realice múltiples operaciones usando únicamente **expansión de variables en Bash**.
+Crear un script que reciba un string en formato `usuario:contraseña:ip` y extraiga, transforme y muestre cada campo usando exclusivamente **expansión de parámetros de Bash**, sin herramientas externas como `cut`, `awk` o `sed`.
 
 ---
 
-## Objetivo
+## Teoría
 
-* Dominar manipulación de strings sin herramientas externas
-* Procesar output de forma eficiente
-* Entender expansión de parámetros en Bash
-* Aplicar parsing real usado en pentesting
+### Expansión de parámetros — por qué importa
 
----
+Cuando usas `cut`, `awk` o `sed`, Bash hace un `fork()` + `execve()` para crear un nuevo proceso. Eso tiene un costo real en tiempo y recursos.
 
-## Concepto
+La expansión de parámetros `${...}` ocurre **directamente en el intérprete de Bash**, en memoria, sin crear procesos externos. Para scripts que procesan miles de líneas en loops, la diferencia es significativa.
 
-### Expansión de parámetros
-
-Bash permite transformar strings sin crear procesos externos:
-
-```bash
-${variable}
-```
-
-Esto se ejecuta directamente en el shell → más rápido que usar `cut`, `awk`, `sed`.
+Además, entender la expansión de parámetros te permite escribir código más portátil y elegante.
 
 ---
 
-### Longitud de string
+### Mapa completo de expansión de parámetros
+
+#### Longitud
 
 ```bash
 ${#var}
+# Número de caracteres del string
+str="hola mundo"
+echo ${#str}   # 10
 ```
 
-Devuelve número de caracteres.
-
----
-
-### Substrings
+#### Substring
 
 ```bash
 ${var:offset:length}
+# Extrae 'length' caracteres comenzando en 'offset' (base 0)
+str="abcdefgh"
+echo ${str:2:3}    # cde   (empieza en índice 2, toma 3)
+echo ${str:5}      # fgh   (desde índice 5 hasta el final)
+echo ${str: -3}    # fgh   (3 caracteres desde el final, nota el espacio)
+```
+
+#### Uppercase / Lowercase
+
+```bash
+${var^^}   # Todo a mayúsculas
+${var,,}   # Todo a minúsculas
+${var^}    # Solo primer carácter a mayúscula
+${var,}    # Solo primer carácter a minúscula
+${var^^[aeiou]}  # Solo las vocales a mayúsculas
+```
+
+#### Reemplazo
+
+```bash
+${var/patron/reemplazo}    # Primera ocurrencia
+${var//patron/reemplazo}   # Todas las ocurrencias
+${var/#patron/reemplazo}   # Solo si el string EMPIEZA con el patrón
+${var/%patron/reemplazo}   # Solo si el string TERMINA con el patrón
 ```
 
 Ejemplo:
 
 ```bash
-${var:5:5}
-```
-
-* `offset` → posición inicial (base 0)
-* `length` → cantidad de caracteres
-
----
-
-### Uppercase / Lowercase
-
-```bash
-${var^^}   # mayúsculas
-${var,,}   # minúsculas
-```
-
-Internamente Bash aplica transformaciones sobre cada carácter.
-
----
-
-### Reemplazo
-
-```bash
-${var//pattern/replacement}
-```
-
-* `//` → reemplazo global
-* `/` → solo primera coincidencia
-
-Ejemplo:
-
-```bash
-${var//:/ → }
+str="uno:dos:tres"
+echo ${str/:/→}    # uno→dos:tres  (solo la primera)
+echo ${str//:/→}   # uno→dos→tres  (todas)
 ```
 
 ---
 
-### Eliminación de prefijos y sufijos
+### Eliminación de prefijos y sufijos — el patrón más importante
 
-#### Prefijo
-
-```bash
-${var#pattern}    # más corto
-${var##pattern}   # más largo
-```
-
-#### Sufijo
+Estas son las operaciones más usadas en parsing y pentesting:
 
 ```bash
-${var%pattern}    # más corto
-${var%%pattern}   # más largo
+${var#patron}    # Elimina el prefijo más CORTO que coincida con el patrón
+${var##patron}   # Elimina el prefijo más LARGO que coincida con el patrón
+${var%patron}    # Elimina el sufijo más CORTO que coincida con el patrón
+${var%%patron}   # Elimina el sufijo más LARGO que coincida con el patrón
 ```
+
+**Regla para recordarlo:**
+- `#` = opera desde el inicio (piénsalo como "cortar la cabeza")
+- `%` = opera desde el final (piénsalo como "cortar la cola")
+- Uno solo (`#` o `%`) = coincidencia más corta (lazy/greedy mínimo)
+- Doble (`##` o `%%`) = coincidencia más larga (greedy máximo)
+
+**El patrón usa globbing, NO regex:**
+
+| Glob | Significado                           |
+|------|---------------------------------------|
+| `*`  | Cualquier secuencia de caracteres     |
+| `?`  | Exactamente un carácter               |
+| `[abc]` | Uno de los caracteres listados    |
+| `[a-z]` | Un carácter en el rango           |
+
+Los globs son más simples que regex. `*` en glob = `.*` en regex (cualquier cosa, incluido vacío).
 
 ---
 
-### Ejemplos aplicados
+### Parsing de `usuario:password:ip` — análisis detallado
+
+Sea `str="Admin:P@ssw0rd:192.168.1.50"`:
+
+**Extraer usuario (todo antes del primer `:`):**
 
 ```bash
-var="Admin:Password123:192.168.1.50"
+${str%%:*}
+```
+- `%%` = eliminar sufijo más largo
+- `:*` = un `:` seguido de cualquier cosa
+- El sufijo más largo que empieza con `:` es `:P@ssw0rd:192.168.1.50`
+- Resultado: `Admin`
+
+**Extraer IP (todo después del último `:`):**
+
+```bash
+${str##*:}
+```
+- `##` = eliminar prefijo más largo
+- `*:` = cualquier cosa seguida de `:`
+- El prefijo más largo que termina con `:` es `Admin:P@ssw0rd:`
+- Resultado: `192.168.1.50`
+
+**Extraer password (el campo del medio):**
+
+```bash
+temp="${str#*:}"         # Elimina "Admin:" → "P@ssw0rd:192.168.1.50"
+password="${temp%:*}"    # Elimina ":192.168.1.50" → "P@ssw0rd"
 ```
 
-#### Username
+Paso a paso:
+1. `${str#*:}` — `#*:` elimina el prefijo más corto que termina en `:` → quita `Admin:`
+2. `${temp%:*}` — `%:*` elimina el sufijo más corto que empieza en `:` → quita `:192.168.1.50`
+
+---
+
+### Arrays asociativos como diccionarios
 
 ```bash
-${var%%:*}
-```
+declare -A data
+data["Input"]="$1"
+data["Usuario"]="${1%%:*}"
+data["IP"]="${1##*:}"
 
-Elimina desde el primer `:` hacia la derecha.
-
----
-
-#### IP
-
-```bash
-${var##*:}
-```
-
-Elimina todo hasta el último `:`.
-
----
-
-### Cómo funciona internamente
-
-* Bash no usa regex aquí, usa **pattern matching (globbing)**
-* `*` → cualquier secuencia de caracteres
-* Operaciones ocurren en memoria
-* No hay fork → alta eficiencia
-
----
-
-## Conceptos clave
-
-* Expansión de parámetros
-* Parsing sin procesos externos
-* Globbing vs regex
-* Manipulación eficiente de strings
-
----
-
-## Solución
-
-```bash
-#!/bin/bash
-
-# Colores
-green="\033[0;32m"
-yellow="\033[1;33m"
-blue="\033[0;34m"
-red="\033[0;31m"
-reset="\033[0m"
-
-# Ctrl+C
-function ctrl_c() {
-    echo -e "\n${red}[*] Saliendo...${reset}"
-    tput cnorm
-    exit 1
-}
-
-trap ctrl_c INT
-tput civis
-
-function helpPanel() {
-    echo -e "${yellow}Uso:${reset} $0 -i <string>"
-}
-
-# Flags
-while getopts "i:h" opt; do
-    case $opt in
-        i) input="$OPTARG" ;;
-        h) helpPanel; exit 0 ;;
-        *) helpPanel; exit 1 ;;
-    esac
+for key in "Usuario" "IP" "Longitud"; do
+    echo "${data[$key]}"
 done
+```
 
-# Validación
-if [[ -z "$input" ]]; then
-    helpPanel
-    exit 1
+`declare -A` crea un hash map. Las claves son strings, los valores son strings. El orden de iteración no está garantizado — por eso se itera sobre una lista explícita de claves en el orden deseado.
+
+---
+
+### Validación con regex antes de parsear
+
+```bash
+local regex="^[^:]+:[^:]+:([0-9]{1,3}\.){3}[0-9]{1,3}$"
+if [[ "$input" =~ $regex ]]; then
+    return 0   # Formato válido
 fi
+```
 
-echo -e "${blue}[*] Input:${reset} $input"
+Desglose del patrón:
+- `^` — inicio del string
+- `[^:]+` — uno o más caracteres que NO sean `:` (el usuario)
+- `:` — separador literal
+- `[^:]+` — uno o más caracteres que no sean `:` (la contraseña)
+- `:` — separador literal
+- `([0-9]{1,3}\.){3}` — tres grupos de 1-3 dígitos + punto (los primeros 3 octetos)
+- `[0-9]{1,3}` — último octeto
+- `$` — fin del string
 
-# Operaciones
-echo -e "${green}[+] Longitud:${reset} ${#input}"
-echo -e "${green}[+] Uppercase:${reset} ${input^^}"
-echo -e "${green}[+] Lowercase:${reset} ${input,,}"
+`[^:]` es una **clase de caracteres negada**: cualquier carácter excepto `:`.
 
-# Parsing
-username="${input%%:*}"
-ip="${input##*:}"
-replaced="${input//:/ → }"
+---
 
-echo -e "${green}[+] Username:${reset} $username"
-echo -e "${green}[+] IP:${reset} $ip"
-echo -e "${green}[+] Reemplazo:${reset} $replaced"
+### `${BASH_SOURCE[0]}` — revisión del patrón modular
 
-tput cnorm
+```bash
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # Código del main
+fi
+```
+
+Este patrón es fundamental para construir **librerías Bash**. Puedes tener un archivo con funciones como `validFormat()`, `parserFlag()`, etc., y usarlo de dos maneras:
+
+```bash
+# Modo librería (importar funciones):
+source str_ops.sh
+parserFlag "admin:pass123:192.168.1.1"
+
+# Modo script (ejecutar directamente):
+./str_ops.sh -i "admin:pass123:192.168.1.1"
+```
+
+Cuando se usa `source`, el código dentro del `if [[ ... ]]` no se ejecuta. Solo las funciones quedan disponibles.
+
+---
+
+## El script explicado
+
+```bash
+#!/usr/bin/env bash
+
+function validFormat(){
+    local input="$1"
+    local regex="^[^:]+:[^:]+:([0-9]{1,3}\.){3}[0-9]{1,3}$"
+    
+    if [[ "$input" =~ $regex ]]; then
+        return 0   # exit code 0 = éxito
+    else
+        echo -e "\n${redColour}[!] Error: Formato incorrecto.${endColour}"
+        exit 1     # exit termina el script completo
+    fi
+}
+
+function parserFlag(){
+    validFormat "$1"   # Si falla, el script termina aquí con exit 1
+
+    declare -A data
+    data["Input"]="$1"
+    
+    # Extracción de campos usando expansión de parámetros:
+    data["Usuario"]="${1%%:*}"
+    # %%:* → elimina el sufijo más largo que empieza con ':'
+    # "Admin:pass:ip" → "Admin"
+    
+    data["IP"]="${1##*:}"
+    # ##*: → elimina el prefijo más largo que termina con ':'
+    # "Admin:pass:192.168.1.1" → "192.168.1.1"
+    
+    local temp="${1#*:}"
+    # #*: → elimina el prefijo más corto que termina con ':'
+    # "Admin:pass:ip" → "pass:ip"
+    
+    data["Password"]="${temp%:*}"
+    # %:* → elimina el sufijo más corto que empieza con ':'
+    # "pass:ip" → "pass"
+
+    data["Longitud"]="${#1}"
+    # ${#var} → longitud del string completo
+    
+    data["Uppercase"]="${1^^}"
+    # ^^ → convierte todo a mayúsculas, carácter por carácter
+    
+    data["Lowercase"]="${1,,}"
+    # ,, → convierte todo a minúsculas
+
+    echo -e "\n${blueColour}[+] Información Procesada:${endColour}\n"
+    
+    # Iterar sobre claves en orden específico (no el de inserción)
+    for key in "Usuario" "Password" "IP" "Longitud" "Uppercase"; do
+        echo -e "${greenColour}[>] ${key}:${endColour} ${grayColour}${data[$key]}${endColour}"
+    done
+    
+    echo -e "\n${yellowColour}[*] Formato Visual:${endColour} ${purpleColour}${data["Usuario"]}${endColour} 🔑 ${purpleColour}${data["Password"]}${endColour} 🌐 ${purpleColour}${data["IP"]}${endColour}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    declare -i parameter_counter=0
+    tput civis
+
+    while getopts "i:h" args; do
+        case $args in
+            i) flag="${OPTARG}"; let parameter_counter+=1 ;;
+            h) helpPanel; tput cnorm; exit 0 ;;
+            *) helpPanel; tput cnorm; exit 1 ;;
+        esac
+    done
+
+    if [ $parameter_counter -eq 1 ]; then
+        parserFlag "$flag"
+        tput cnorm
+    else
+        helpPanel
+        tput cnorm
+    fi
+fi
 ```
 
 ---
 
-## Explicación
+## Tabla de referencia rápida
 
-1. Se recibe input con `getopts`
-2. Se valida que exista
-3. Se aplican transformaciones usando expansión de Bash
-4. Se evita uso de herramientas externas
-5. Se imprimen resultados
-
----
-
-## Notas técnicas
-
-* Expansión de parámetros es más rápida que `cut/awk/sed`
-* Usa globbing, no regex
-* `${var%%pattern}` elimina la coincidencia más larga
-* `${var##pattern}` elimina desde el inicio hasta la coincidencia más larga
-* Ideal para parsing en scripts de pentesting
+| Operación               | Sintaxis            | Ejemplo con `str="Admin:pass:1.2.3.4"` |
+|-------------------------|---------------------|----------------------------------------|
+| Longitud                | `${#str}`           | `17`                                   |
+| Todo antes del 1er `:`  | `${str%%:*}`        | `Admin`                                |
+| Todo después del último `:` | `${str##*:}`    | `1.2.3.4`                              |
+| Quitar prefijo (lazy)   | `${str#*:}`         | `pass:1.2.3.4`                         |
+| Quitar sufijo (lazy)    | `${str%:*}`         | `Admin:pass`                           |
+| Mayúsculas              | `${str^^}`          | `ADMIN:PASS:1.2.3.4`                   |
+| Minúsculas              | `${str,,}`          | `admin:pass:1.2.3.4`                   |
+| Reemplazar todos `:`    | `${str//:/→}`       | `Admin→pass→1.2.3.4`                   |
+| Substring               | `${str:0:5}`        | `Admin`                                |
 
 ---
 
 ## Resultado esperado
 
-```text
-[*] Input: Admin:Password123:192.168.1.50
+```
+[+] Información Procesada:
 
-[+] Longitud: 33
-[+] Uppercase: ADMIN:PASSWORD123:192.168.1.50
-[+] Lowercase: admin:password123:192.168.1.50
-[+] Username: Admin
-[+] IP: 192.168.1.50
-[+] Reemplazo: Admin → Password123 → 192.168.1.50
+[>] Usuario:   Admin
+[>] Password:  P@ssw0rd
+[>] IP:        192.168.1.50
+[>] Longitud:  24
+[>] Uppercase: ADMIN:P@SSWORD:192.168.1.50
+
+[*] Formato Visual: Admin 🔑 P@ssw0rd 🌐 192.168.1.50
 ```
 
+---
+
+## Notas técnicas
+
+- La expansión de parámetros no crea procesos — es puro in-memory en el intérprete
+- El patrón en `##`, `%%`, `#`, `%` es globbing, no regex — `*` significa "cualquier cosa"
+- `declare -A` requiere Bash 4.0+. Verificar con `echo $BASH_VERSION`
+- Los arrays asociativos no tienen orden de iteración garantizado
+- `${var: -3}` (con espacio antes del `-`) extrae los últimos 3 caracteres. Sin espacio, `-3` se interpreta como argumento de longitud.

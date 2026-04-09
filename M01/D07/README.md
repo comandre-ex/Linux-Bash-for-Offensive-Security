@@ -1,247 +1,365 @@
-# Ejercicio 007 - Redirecciones, Pipes y Logging
+# Ejercicio 007 — Redirecciones, File Descriptors y Logging
 
-## Nivel
-
-Intermedio - Avanzado
+**Nivel:** Intermedio — Avanzado  
+**Script:** `recon_log.sh`
 
 ---
 
 ## Enunciado
 
-Crear un script `recon_log.sh` que ejecute tareas de reconocimiento y guarde correctamente el output usando redirecciones y pipes.
+Crear una herramienta que ejecute tareas de reconocimiento (ping, port scan, comandos arbitrarios) y registre toda la actividad en archivos de log estructurados, diferenciando stdout de stderr y usando `tee` para output dual.
 
 ---
 
-## Objetivo
+## Teoría
 
-* Dominar redirecciones (`>`, `>>`, `2>`, `2>&1`, `&>`)
-* Manejar stdout y stderr correctamente
-* Guardar logs estructurados
-* Usar `tee` para salida dual (pantalla + archivo)
-* Capturar errores y códigos de salida
+### File Descriptors — qué son y cómo funcionan
+
+Un **file descriptor** (FD) es un número entero que el kernel asigna a cada recurso de I/O abierto por un proceso. Es la abstracción fundamental de I/O en UNIX: todo es un archivo, todo es un FD.
+
+Cuando un proceso arranca, hereda tres FDs abiertos:
+
+| FD | Nombre  | Descripción                              |
+|----|---------|------------------------------------------|
+| 0  | stdin   | Entrada estándar (teclado por defecto)   |
+| 1  | stdout  | Salida estándar (terminal por defecto)   |
+| 2  | stderr  | Salida de errores (terminal por defecto) |
+
+Internamente, el kernel mantiene una **tabla de file descriptors** por proceso. Cada entrada apunta a un archivo abierto en el sistema de archivos del kernel (VFS). Cuando redireccionas, no cambias el archivo — cambias a qué archivo apunta ese número de FD.
+
+Puedes ver los FDs de un proceso en `/proc/PID/fd/`.
 
 ---
 
-## Concepto
-
-### File Descriptors
+### Redirecciones — tabla completa
 
 ```bash
-0 → stdin
-1 → stdout
-2 → stderr
+>  archivo      # stdout → archivo (sobrescribe)
+>> archivo      # stdout → archivo (append)
+2> archivo      # stderr → archivo (sobrescribe)
+2>> archivo     # stderr → archivo (append)
+&> archivo      # stdout + stderr → archivo (sobrescribe)
+&>> archivo     # stdout + stderr → archivo (append)
+2>&1            # stderr → donde apunte stdout (actualmente)
+1>&2            # stdout → donde apunte stderr
+< archivo       # archivo → stdin
+<< EOF ... EOF  # here-document → stdin
+<<< "string"    # here-string → stdin
+```
+
+**El orden de las redirecciones importa:**
+
+```bash
+# stderr va a archivo, stdout sigue en terminal:
+comando > /dev/null 2>&1
+# ¿Qué hace?
+# 1. > /dev/null → stdout ahora apunta a /dev/null
+# 2. 2>&1        → stderr ahora apunta a donde stdout apunta (=/dev/null)
+# Resultado: ambos van a /dev/null
+
+# TRAMPA — orden incorrecto:
+comando 2>&1 > /dev/null
+# 1. 2>&1       → stderr apunta a donde stdout apunta (=terminal)
+# 2. > /dev/null → stdout ahora apunta a /dev/null
+# Resultado: stderr sigue en terminal, solo stdout va a /dev/null
+```
+
+La regla: las redirecciones se procesan **de izquierda a derecha**.
+
+---
+
+### `/dev/null` — el agujero negro del sistema
+
+`/dev/null` es un **device file** especial del kernel:
+- Cualquier cosa que escribas en él se descarta inmediatamente
+- Leer de él devuelve EOF inmediatamente
+
+Es el lugar correcto para descartar output que no te interesa. Muy usado en enumeración para silenciar errores:
+
+```bash
+nmap -sV $target 2>/dev/null
+ping -c1 $host 2>/dev/null
+nc -zv $host $port 2>/dev/null
 ```
 
 ---
 
-### Redirecciones clave
-
-```bash
->        # sobrescribe
->>       # append
-2>       # errores
-2>&1     # stderr → stdout
-&>       # todo junto
-```
-
----
-
-### /dev/null
-
-```bash
-2>/dev/null
-```
-
-Descarta errores (muy usado en enumeración).
-
----
-
-### tee
+### `tee` — duplicar el output
 
 ```bash
 comando | tee archivo.txt
 ```
 
-* Muestra en pantalla
-* Guarda en archivo
-
----
-
-### Captura de errores
+`tee` lee de stdin y escribe simultáneamente en stdout Y en el archivo especificado. Permite ver el output en tiempo real Y guardarlo en disco.
 
 ```bash
-echo $?
+# Modo append:
+comando | tee -a archivo.txt
+
+# Múltiples archivos:
+comando | tee archivo1.txt archivo2.txt
 ```
 
-* `0` → éxito
-* `!= 0` → error
+Internamente, `tee` hace:
+1. Lee un buffer de stdin
+2. Escribe ese buffer en stdout (FD 1)
+3. Escribe ese buffer en el(los) archivo(s)
+4. Repite hasta EOF
 
 ---
 
-## Conceptos clave
-
-* Logging profesional
-* Manejo de errores
-* Redirección avanzada
-* Automatización de tareas
-
----
-
-## Solución
+### Captura de stdout y stderr por separado
 
 ```bash
-#!/bin/bash
+stdout=$(comando 2>/dev/null)
+```
 
-# Colores
-green="\033[0;32m"
-red="\033[0;31m"
-yellow="\033[1;33m"
-blue="\033[0;34m"
-reset="\033[0m"
+Este patrón captura solo stdout. Stderr va a `/dev/null`.
 
-LOG_DIR="logs"
+Para capturar ambos:
 
-# Cleanup
-function cleanup() {
-    tput cnorm
+```bash
+stdout=$(comando 2>/tmp/err_file)
+stderr=$(cat /tmp/err_file)
+rm -f /tmp/err_file
+```
+
+El script usa exactamente este patrón en `executeCommand()`. Una alternativa más elegante:
+
+```bash
+{ stdout=$( { comando; } 2>&3 ); } 3>&1
+# Complejo pero correcto — captura stdout en variable, stderr sigue en terminal
+```
+
+---
+
+### `eval` — ejecución dinámica de comandos
+
+```bash
+eval "${cmd}"
+```
+
+`eval` toma un string y lo **re-evalúa como código Bash**. Permite construir comandos dinámicamente.
+
+**Peligro de seguridad:** si `$cmd` viene de input del usuario sin sanitizar, un atacante puede inyectar comandos:
+
+```bash
+cmd="ls; rm -rf /"   # ¡Desastroso si se evalúa!
+eval "$cmd"
+```
+
+En este script es aceptable porque la herramienta la usa el pentester para ejecutar sus propios comandos. En scripts que procesan input externo no confiable, nunca usar `eval`.
+
+Alternativa segura cuando el comando es conocido:
+
+```bash
+# En vez de eval:
+"$cmd" "$@"
+# O para ejecutar desde string:
+bash -c "$cmd"
+```
+
+---
+
+### Process substitution avanzada con `> >()`
+
+```bash
+eval "$cmd" > >(tee -a "$LOG_DIR/output.txt") 2>>"$LOG_DIR/errors.txt"
+```
+
+`>(comando)` es **process substitution de salida**: crea un pipe donde el proceso padre escribe y `comando` lee. El kernel asigna un FD temporal.
+
+Diferencia de `| tee`:
+- `cmd | tee file`: `cmd` y `tee` corren en subshells, el scope de variables puede perderse
+- `cmd > >(tee file)`: `cmd` corre en el shell actual, `tee` en el subshell de substitución
+
+---
+
+### Logging estructurado — diseño
+
+Un buen sistema de logs tiene:
+
+1. **Separación de stdout/stderr** — los errores en su propio archivo, el output limpio en otro
+2. **Timestamps** — para correlación temporal de eventos
+3. **Contexto** — qué comando generó ese output
+4. **Numeración** — para referenciar entradas específicas
+
+El script implementa esto con:
+
+```bash
+declare -r route_file_ping_logs="${directory}/ping_logs.log"
+declare -r route_file_port_logs="${directory}/port_logs.log"
+declare -r route_file_output_logs="${directory}/output.txt"
+declare -r route_file_error_logs="${directory}/errors.txt"
+```
+
+Cada tipo de actividad tiene su archivo. La función `getLogNumber()` mantiene un contador de entradas por archivo.
+
+---
+
+## El script explicado
+
+```bash
+# --- Directory Logs ---
+declare -r directory="/tmp/logs"
+# /tmp es volátil — se limpia al reiniciar. Perfecto para logs de sesión.
+# Para persistencia real, usar $HOME/.local/share/herramienta/
+
+function ensureDirectory(){
+    [[ ! -d "${directory}" ]] && mkdir -p "${directory}" 2>/dev/null
+    # mkdir -p: crea el directorio y todos los padres necesarios
+    # 2>/dev/null: silencia errores si ya existe (aunque [[ ! -d ]] los previene)
 }
-trap cleanup EXIT INT
 
-tput civis
-
-# Crear logs si no existen
-mkdir -p "$LOG_DIR"
-
-function helpPanel() {
-    echo -e "${yellow}Uso:${reset} $0 [opciones]"
-    echo "-t <IP>    Ping"
-    echo "-p <IP>    Scan puertos"
-    echo "-e <cmd>   Ejecutar comando"
-    echo "-l         Ver logs"
-    echo "-c         Limpiar logs"
-    echo "-h         Ayuda"
+function getLogNumber(){
+    local file="${1}"
+    [[ ! -f "${file}" ]] && echo 1 && return
+    # Si el archivo no existe, el primer log será el #1
+    
+    local count
+    count=$(grep -c "^========== LOG" "${file}")
+    # grep -c: cuenta líneas que coincidan con el patrón
+    # ^=========: el ^ ancla al inicio de línea
+    echo $((count + 1))
+    # El próximo número es el actual + 1
 }
 
-function timestamp() {
-    date '+%H:%M:%S'
-}
-
-function doPing() {
-    local ip="$1"
-
-    echo -e "${blue}[*] Pinging $ip${reset}"
-
-    echo "[$(timestamp)] Ping a $ip" | tee -a "$LOG_DIR/ping.txt"
-
-    ping -c 1 "$ip" 2>>"$LOG_DIR/errors.txt" | tee -a "$LOG_DIR/ping.txt"
-
-    echo "[$(timestamp)] Exit code: $?" >> "$LOG_DIR/ping.txt"
-}
-
-function scanPorts() {
-    local ip="$1"
-
-    echo -e "${blue}[*] Scanning $ip${reset}"
-
-    echo "[$(timestamp)] Scan a $ip" | tee -a "$LOG_DIR/ports.txt"
-
-    # Escaneo simple con nc
-    for port in 21 22 80 443 8080; do
-        nc -zv "$ip" "$port" 2>>"$LOG_DIR/errors.txt" \
-        | tee -a "$LOG_DIR/ports.txt"
+function validateIP(){
+    local ip="${1}"
+    local regex="^([0-9]{1,3}\.){3}[0-9]{1,3}$"
+    
+    [[ "${ip}" =~ ${regex} ]] || return 1
+    # || return 1: si el regex no coincide, devuelve código de error inmediatamente
+    
+    IFS='.' read -r o1 o2 o3 o4 <<< "${ip}"
+    # Divide la IP en sus 4 octetos
+    
+    for octet in $o1 $o2 $o3 $o4; do
+        ((octet >= 0 && octet <= 255)) || return 1
+        # Valida rango de cada octeto con aritmética
     done
-
-    echo "[$(timestamp)] Scan terminado" >> "$LOG_DIR/ports.txt"
+    return 0
 }
 
-function execCmd() {
-    local cmd="$1"
-
-    echo -e "${blue}[*] Ejecutando: $cmd${reset}"
-
-    echo "[$(timestamp)] CMD: $cmd" >> "$LOG_DIR/output.txt"
-
-    eval "$cmd" > >(tee -a "$LOG_DIR/output.txt") \
-                 2>>"$LOG_DIR/errors.txt"
-
-    echo "[$(timestamp)] Exit code: $?" >> "$LOG_DIR/output.txt"
+function pingLog(){
+    local target_ip="${1}"
+    ensureDirectory
+    
+    if ! validateIP "${target_ip}"; then
+        echo -e "${redColour}[!] IP inválida:${endColour} ${target_ip}"
+        return 1
+    fi
+    
+    local output
+    output=$(ping -c1 "${target_ip}" 2>/dev/null)
+    # ping -c1: solo un ping
+    # 2>/dev/null: stderr descartado — errores de red no nos interesan en stdout
+    
+    local log_number
+    log_number=$(getLogNumber "${route_file_ping_logs}")
+    
+    if [[ -z "${output}" ]]; then
+        # -z: verdadero si el string está vacío
+        echo -e "${redColour}[!] Host no responde${endColour}"
+    else
+        # Extraer TTL y tiempo de respuesta del output de ping
+        local ttl time
+        ttl=$(echo "${output}" | grep -oP "ttl=\K\d+")
+        # grep -oP: solo el match, con PCRE
+        # ttl=\K\d+: \K reinicia el match (no incluye "ttl="), \d+ captura los dígitos
+        
+        time=$(echo "${output}" | grep -oP "time=\K[\d\.]+")
+        # time=\K[\d\.]+: captura el número de ms (puede tener punto decimal)
+        
+        # Escribir al log usando un bloque { } redirigido
+        {
+            echo "========== LOG ${log_number} =========="
+            echo "Target : ${target_ip}"
+            echo "Fecha  : $(date '+%Y-%m-%d %H:%M:%S')"
+            echo "Status : UP"
+            echo "TTL    : ${ttl:-N/A}"
+            # ${var:-valor}: si var está vacía, usar "valor" como default
+            echo "Time   : ${time:-N/A} ms"
+            echo "======================================"
+            echo ""
+        } >> "${route_file_ping_logs}"
+        # El bloque { } agrupa múltiples echo en una sola redirección append
+        # Más eficiente que tener >> en cada echo individual
+    fi
 }
 
-function showLogs() {
-    echo -e "${green}--- PING ---${reset}"
-    cat "$LOG_DIR/ping.txt" 2>/dev/null
-
-    echo -e "${green}--- PORTS ---${reset}"
-    cat "$LOG_DIR/ports.txt" 2>/dev/null
-
-    echo -e "${green}--- OUTPUT ---${reset}"
-    cat "$LOG_DIR/output.txt" 2>/dev/null
-
-    echo -e "${red}--- ERRORS ---${reset}"
-    cat "$LOG_DIR/errors.txt" 2>/dev/null
+function executeCommand(){
+    local cmd="${1}"
+    ensureDirectory
+    [[ -z "${cmd}" ]] && return
+    
+    local stdout stderr
+    stdout=$(eval "${cmd}" 2> /tmp/.err)
+    # eval ejecuta el string como código Bash
+    # stdout se captura en la variable
+    # stderr se redirige al archivo temporal
+    
+    stderr=$(cat /tmp/.err 2>/dev/null)
+    rm -f /tmp/.err   # Limpiar inmediatamente
+    
+    [[ -n "${stdout}" ]] && echo -e "${greenColour}[+] Output:${endColour}\n${stdout}"
+    [[ -n "${stderr}" ]] && echo -e "${redColour}[!] Error:${endColour}\n${stderr}"
+    # -n: verdadero si el string NO está vacío
 }
 
-function cleanLogs() {
-    rm -f "$LOG_DIR"/*.txt 2>/dev/null
-    echo -e "${red}[*] Logs eliminados${reset}"
-}
-
-# Flags
-while getopts "t:p:e:lch" opt; do
-    case $opt in
-        t) doPing "$OPTARG" ;;
-        p) scanPorts "$OPTARG" ;;
-        e) execCmd "$OPTARG" ;;
-        l) showLogs ;;
-        c) cleanLogs ;;
-        h) helpPanel ;;
-        *) helpPanel ;;
-    esac
-done
+# --- Main ---
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    if [[ $# -eq 0 ]]; then
+        helpPanel
+    else
+        while getopts "t:p:e:hlc" args; do
+            case "${args}" in
+                t) pingLog "${OPTARG}" ;;
+                p) commonPortScan "${OPTARG}" ;;
+                e) executeCommand "${OPTARG}" ;;
+                l) showLogs ;;
+                c) clearLogs ;;
+                h|*) helpPanel ;;
+            esac
+        done
+    fi
+fi
 ```
 
 ---
 
-## Explicación
+## Estructura de logs generada
 
-1. Se crean logs automáticamente
-2. Cada acción agrega timestamp
-3. `tee` duplica salida (pantalla + archivo)
-4. `stderr` siempre va a `errors.txt`
-5. Se captura `$?` después de cada ejecución
-6. Se usan redirecciones avanzadas (`2>>`, `> >()`)
-
----
-
-## Notas técnicas
-
-* `2>> file` → acumula errores
-* `> >(tee ...)` → redirección avanzada (process substitution)
-* `eval` permite ejecutar comandos dinámicos
-* `nc -zv` simula escaneo rápido
-* `mkdir -p` evita errores si el dir ya existe
-
----
-
-## Estructura de logs
-
-```text
-logs/
-├── ping.txt
-├── ports.txt
-├── output.txt
-└── errors.txt
+```
+/tmp/logs/
+├── ping_logs.log    ← historial de pings
+├── port_logs.log    ← historial de port scans
+├── output.txt       ← stdout de comandos ejecutados
+└── errors.txt       ← stderr de todos los comandos
 ```
 
 ---
 
 ## Resultado esperado
 
-```text
-[*] Pinging 10.10.10.1
+```
+[*] Haciendo ping a 192.168.1.1...
 
-[12:00:01] Ping a 10.10.10.1
-64 bytes from 10.10.10.1: icmp_seq=1 ttl=64 time=0.23 ms
-[12:00:01] Exit code: 0
+[+] Host activo
+• IP:   192.168.1.1
+• TTL:  64
+• Time: 0.456 ms
+• Ping log #1 guardado en: /tmp/logs/ping_logs.log
 ```
 
+---
+
+## Notas técnicas
+
+- El orden de redirecciones importa: `2>&1 > /dev/null` ≠ `> /dev/null 2>&1`
+- `{ cmd1; cmd2; } >> archivo` es más eficiente que `>>` en cada comando
+- `${var:-default}` es el patrón correcto para valores por defecto sin modificar la variable
+- `grep -oP` usa PCRE (Perl-Compatible) — solo disponible si grep fue compilado con soporte PCRE
+- `eval` ejecuta strings como código Bash — solo usar con input confiable
+- `/tmp` se limpia al reiniciar — para persistencia de logs usar `$HOME` o `/var/log`
+- `tee -a` para append simultáneo a pantalla y archivo; sin `-a` sobrescribe
